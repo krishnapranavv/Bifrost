@@ -17,3 +17,20 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm test
+      - name: Test PostgreSQL outage and recovery
+        run: |
+          export POSTGRES_PASSWORD="$(openssl rand -hex 24)"
+          trap 'docker compose down -v' EXIT
+          docker compose up -d --build
+          base=http://127.0.0.1:8080
+          ready() {
+            curl --retry 10 --retry-delay 1 --retry-connrefused -fsS "$base/readyz"
+          }
+          ready
+          docker compose stop postgres
+          curl -fsS "$base/healthz"
+          test "$(curl -sS -o /dev/null -w '%{http_code}' "$base/readyz")" = 503
+          docker compose start postgres
+          ready
+          docker compose stop api
+          docker compose logs api | grep 'Shutdown complete'
