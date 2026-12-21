@@ -19,6 +19,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     ports:
       - "127.0.0.1:${PORT:-8080}:${PORT:-8080}"
+      - "[::1]:${PORT:-8080}:${PORT:-8080}"
     depends_on:
       postgres:
         condition: service_healthy

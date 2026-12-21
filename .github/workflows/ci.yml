@@ -27,10 +27,12 @@ jobs:
             curl --retry 10 --retry-delay 1 --retry-connrefused -fsS "$base/readyz"
           }
           ready
+          curl -gfsS "http://[::1]:8080/readyz"
           docker compose stop postgres
           curl -fsS "$base/healthz"
           test "$(curl -sS -o /dev/null -w '%{http_code}' "$base/readyz")" = 503
           docker compose start postgres
           ready
+          curl -gfsS "http://[::1]:8080/readyz"
           docker compose stop api
           docker compose logs api | grep 'Shutdown complete'
