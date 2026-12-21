@@ -5,3 +5,15 @@ export function parsePort(value = '8080'): number {
   }
   return port;
 }
+
+export function readConfig(env: NodeJS.ProcessEnv) {
+  const password = env.POSTGRES_PASSWORD;
+  if (!password?.trim()) throw new Error('POSTGRES_PASSWORD is required');
+  return {
+    port: parsePort(env.PORT),
+    database: {
+      host: 'postgres', port: 5432, database: 'bifrost', user: 'bifrost',
+      password, max: 10, connectionTimeoutMillis: 1500, query_timeout: 2000,
+    },
+  };
+}
