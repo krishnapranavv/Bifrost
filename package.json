@@ -14,7 +14,9 @@
   "scripts": {
     "build": "tsc",
     "test": "vitest run --dir tests",
-    "start": "node --env-file-if-exists=.env dist/src/index.js"
+    "start": "node --env-file-if-exists=.env dist/src/index.js",
+    "db:migrate": "node dist/src/migrate.js",
+    "test:db": "TEST_POSTGRES=1 vitest run --dir tests migrations.test.ts"
   },
   "private": true,
   "dependencies": {

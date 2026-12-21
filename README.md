@@ -38,3 +38,22 @@ npm test
 ```
 
 Vitest uses a simulated database outage. GitHub Actions also tests the Compose stack.
+
+## Database migrations
+
+With PostgreSQL running, build the current API image and apply pending SQL files.
+
+```sh
+docker compose build api
+docker compose run --rm --no-deps api npm run db:migrate
+docker compose exec postgres psql -U bifrost -d bifrost -c '\dt'
+```
+
+The runner records each file in `schema_migrations`. Running it again skips applied
+files. A failure rolls back the entire pending batch. Keep applied files unchanged
+and add the next numbered file under `db/migrations/` for each schema change.
+Use three digits and a descriptive name, such as `003_session_index.sql`.
+Keep transaction control in the runner.
+
+Run `npm run test:db` with Docker running to test setup, constraints, reruns,
+rollback and changed files in a disposable PostgreSQL container.
