@@ -24,7 +24,7 @@ jobs:
           docker compose up -d --build
           base=http://127.0.0.1:8080
           ready() {
-            curl --retry 10 --retry-delay 1 --retry-connrefused -fsS "$base/readyz"
+            curl --retry 10 --retry-delay 1 --retry-all-errors -fsS "$base/readyz"
           }
           ready
           curl -gfsS "http://[::1]:8080/readyz"
