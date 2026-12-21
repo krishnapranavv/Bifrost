@@ -22,6 +22,9 @@ jobs:
           export POSTGRES_PASSWORD="$(openssl rand -hex 24)"
           trap 'docker compose down -v' EXIT
           docker compose up -d --build
+          npm run test:db
+          docker compose run --rm --no-deps api npm run db:migrate
+          docker compose run --rm --no-deps api npm run db:migrate
           base=http://127.0.0.1:8080
           ready() {
             curl --retry 10 --retry-delay 1 --retry-all-errors -fsS "$base/readyz"

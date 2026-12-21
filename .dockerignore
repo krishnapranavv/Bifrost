@@ -3,3 +3,6 @@
 !tsconfig.json
 !src/
 !src/**
+!db/
+!db/migrations/
+!db/migrations/*.sql
