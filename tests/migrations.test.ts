@@ -30,7 +30,7 @@ it.skipIf(process.env.TEST_POSTGRES !== '1')('checks migrations, session lifecyc
       const applied = await migrate(client, dir);
       expect(applied).toContain('001_sessions.sql');
       expect(await migrate(client, dir)).toEqual([]);
-      await client.query('INSERT INTO policies VALUES ($1, $2, $3)', ['csv', 1, {}]);
+      await client.query('INSERT INTO policies VALUES ($1, $2, $3)', ['csv', 1, { default: 'deny' }]);
       await checkSessionFlow(config);
       const insert = `INSERT INTO sessions (owner_id,policy_name,policy_version,expires_at)
         VALUES ($1,$2,$3,now()+interval '1 hour') RETURNING id`;

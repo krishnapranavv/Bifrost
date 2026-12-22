@@ -1,3 +1,4 @@
+import { parsePolicy } from '../policy/fixture.js';
 import type { Pool } from 'pg';
 
 type Input = { policy: string; version: number };
@@ -21,7 +22,9 @@ export function sessionStore(db: Pick<Pool, 'query'>) {
   }
 
   async function create(owner: string, input: Input): Promise<Session | undefined> {
-    // A request records intent only. No runtime has been provisioned.
+    const policy = await db.query('SELECT definition FROM policies WHERE name = $1 AND version = $2',
+      [input.policy, input.version]);
+    if (!parsePolicy(policy.rows[0]?.definition)) return;
     const result = await db.query<Session>(
       `INSERT INTO sessions (owner_id, policy_name, policy_version, expires_at)
        SELECT $1, name, version, now() + interval '1 hour'

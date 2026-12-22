@@ -1,33 +1,30 @@
+import { parsePolicy, type Limits } from '../policy/fixture.js';
 import type { Pool } from 'pg';
 import { IsolationUnavailable, runFixture } from '../runtime/docker.js';
 
 export function executionStore(pool: Pool) {
   async function submit(session: string, owner: string) {
+    const lookup = await pool.query(`
+      SELECT p.definition FROM sessions s JOIN policies p
+        ON (p.name, p.version) = (s.policy_name, s.policy_version)
+      WHERE s.id = $1 AND s.owner_id = $2`, [session, owner]);
+    if (!lookup.rowCount) return { status: 404, body: { error: 'session_not_found' } };
+    if (!parsePolicy(lookup.rows[0].definition)?.allowsCsv) {
+      return { status: 403, body: { error: 'fixture_denied' } };
+    }
     // One statement reserves the session and queues the job, or does neither.
     const result = await pool.query(`
       WITH reserved AS (
         UPDATE sessions s SET active_execution_id = gen_random_uuid()
-        FROM policies p
         WHERE s.id = $1 AND s.owner_id = $2 AND s.state = 'requested'
           AND s.active_execution_id IS NULL AND s.expires_at > now()
           AND s.runtime_id IS NULL AND s.cleanup_status = 'none'
-          AND (p.name, p.version) = (s.policy_name, s.policy_version)
-          AND p.name = 'trusted-csv' AND p.version = 1
-          AND p.definition = '{"fixture":"csv","default":"deny"}'::jsonb
         RETURNING s.id, s.active_execution_id, s.expires_at
       )
       INSERT INTO executions (id, session_id, deadline)
       SELECT active_execution_id, id, least(expires_at, now() + interval '1 minute')
       FROM reserved RETURNING id, state`, [session, owner]);
     if (result.rowCount) return { status: 202, body: result.rows[0] };
-    const lookup = await pool.query(
-      'SELECT policy_name, policy_version FROM sessions WHERE id = $1 AND owner_id = $2',
-      [session, owner]);
-    const row = lookup.rows[0];
-    if (!row) return { status: 404, body: { error: 'session_not_found' } };
-    if (row.policy_name !== 'trusted-csv' || row.policy_version !== 1) {
-      return { status: 403, body: { error: 'fixture_denied' } };
-    }
     return { status: 409, body: { error: 'session_unavailable' } };
   }
 
@@ -42,23 +39,32 @@ export function executionStore(pool: Pool) {
   return { submit, read };
 }
 
-export async function runNext(pool: Pool, run = runFixture) {
+type Runner = (limits: Limits) => ReturnType<typeof runFixture>;
+
+export async function runNext(pool: Pool, run: Runner = limits => runFixture(undefined, limits)) {
   const claimed = await pool.query(`
-    UPDATE executions SET state = 'running', started_at = now()
-    WHERE id = (
-      SELECT e.id FROM executions e JOIN sessions s ON s.active_execution_id = e.id
+    WITH candidate AS (
+      SELECT e.id, p.definition, s.state AS session_state, s.expires_at
+      FROM executions e JOIN sessions s ON s.active_execution_id = e.id
+      LEFT JOIN policies p ON (p.name, p.version) = (s.policy_name, s.policy_version)
       WHERE e.state = 'queued' ORDER BY e.queued_at, e.id
       FOR UPDATE OF e SKIP LOCKED LIMIT 1
-    ) RETURNING id, deadline > now() AS valid`);
+    )
+    UPDATE executions e SET state = 'running', started_at = now()
+    FROM candidate c WHERE e.id = c.id
+    RETURNING e.id, e.deadline > now() AND c.expires_at > now() AS valid,
+              c.definition, c.session_state`);
   const job = claimed.rows[0];
   if (!job) return false;
 
+  const policy = parsePolicy(job.definition);
   let result;
   let error = null;
   if (!job.valid) error = 'queue_expired';
+  else if (!policy?.allowsCsv || job.session_state !== 'requested') error = 'policy_denied';
   else {
     try {
-      result = await run();
+      result = await run(policy.limits);
       if (result.exitCode !== 0) error = 'fixture_failed';
     } catch (cause) {
       error = cause instanceof IsolationUnavailable ? 'isolation_unavailable' : 'runtime_error';
