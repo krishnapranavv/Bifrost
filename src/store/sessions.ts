@@ -1,12 +1,51 @@
 import type { Pool } from 'pg';
 
-export function sessionReader(db: Pick<Pool, 'query'>) {
-  return async (id: string, owner: string) => {
-    const result = await db.query(
-      `SELECT id, state, policy_name, policy_version, created_at, expires_at
-       FROM sessions WHERE id = $1 AND owner_id = $2`,
-      [id, owner]
+type Input = { policy: string; version: number };
+type Session = {
+  id: string;
+  state: string;
+  policy_name: string;
+  policy_version: number;
+  created_at: Date;
+  expires_at: Date;
+};
+
+const columns = 'id, state, policy_name, policy_version, created_at, expires_at';
+
+export function sessionStore(db: Pick<Pool, 'query'>) {
+  async function read(id: string, owner: string): Promise<Session | undefined> {
+    const result = await db.query<Session>(
+      `SELECT ${columns} FROM sessions WHERE id = $1 AND owner_id = $2`, [id, owner]
     );
     return result.rows[0];
-  };
+  }
+
+  async function create(owner: string, input: Input): Promise<Session | undefined> {
+    // A request records intent only. No runtime has been provisioned.
+    const result = await db.query<Session>(
+      `INSERT INTO sessions (owner_id, policy_name, policy_version, expires_at)
+       SELECT $1, name, version, now() + interval '1 hour'
+       FROM policies WHERE name = $2 AND version = $3
+       RETURNING ${columns}`,
+      [owner, input.policy, input.version]
+    );
+    return result.rows[0];
+  }
+
+  async function close(id: string, owner: string) {
+    // Only a session without a runtime can close without a cleanup step.
+    const result = await db.query(
+      `UPDATE sessions SET state = 'closed'
+       WHERE id = $1 AND owner_id = $2 AND state = 'requested'
+         AND runtime_id IS NULL AND cleanup_status = 'none'`, [id, owner]
+    );
+    if (result.rowCount) return 'closed';
+    const current = await read(id, owner);
+    if (!current) return 'missing';
+    return current.state === 'closed' ? 'closed' : 'conflict';
+  }
+
+  return { create, read, close };
 }
+
+export type SessionStore = ReturnType<typeof sessionStore>;

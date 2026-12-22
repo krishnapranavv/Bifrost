@@ -1,11 +1,12 @@
 import express from 'express';
 
-import { isSessionId } from './api/validation.js';
+import type { SessionStore } from './store/sessions.js';
+import { isSessionId, validateSessionBody } from './api/validation.js';
 import { tokenResolver } from './auth/tokens.js';
 
 export function createApp(
   checkDatabase: () => Promise<void>,
-  readSession: (id: string, owner: string) => Promise<unknown>,
+  sessions: SessionStore,
   resolveOwner = tokenResolver()
 ) {
   const app = express();
@@ -34,13 +35,49 @@ export function createApp(
     next();
   });
 
-  app.get('/v1/sessions/:id', async (req, res) => {
-    if (!isSessionId(req.params.id) || Object.keys(req.query).length) {
+  app.use('/v1/sessions', (req, res, next) => {
+    if (Object.keys(req.query).length) {
+      res.status(400).json({ error: 'invalid_request' });
+      return;
+    }
+    next();
+  });
+
+  app.post('/v1/sessions', validateSessionBody, async (_req, res) => {
+    try {
+      const session = await sessions.create(res.locals.owner, res.locals.input);
+      if (!session) {
+        res.status(404).json({ error: 'policy_not_found' });
+        return;
+      }
+      res.location('/v1/sessions/' + session.id).status(201).json(session);
+    } catch {
+      res.status(503).json({ error: 'database_unavailable' });
+    }
+  });
+
+  app.delete('/v1/sessions/:id', async (req, res) => {
+    if (!isSessionId(req.params.id)) {
       res.status(400).json({ error: 'invalid_request' });
       return;
     }
     try {
-      const session = await readSession(req.params.id, res.locals.owner);
+      const outcome = await sessions.close(req.params.id, res.locals.owner);
+      if (outcome === 'missing') res.status(404).json({ error: 'session_not_found' });
+      else if (outcome === 'conflict') res.status(409).json({ error: 'invalid_transition' });
+      else res.status(204).end();
+    } catch {
+      res.status(503).json({ error: 'database_unavailable' });
+    }
+  });
+
+  app.get('/v1/sessions/:id', async (req, res) => {
+    if (!isSessionId(req.params.id)) {
+      res.status(400).json({ error: 'invalid_request' });
+      return;
+    }
+    try {
+      const session = await sessions.read(req.params.id, res.locals.owner);
       if (!session) {
         res.status(404).json({ error: 'session_not_found' });
         return;

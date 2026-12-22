@@ -12,7 +12,11 @@ it('stays live through a database outage and becomes ready again', async () => {
   let online = true;
   const server = createApp(async () => {
     if (!online) throw new Error('private driver details');
-  }, async () => undefined).listen(0, '127.0.0.1');
+  }, {
+    read: async () => undefined,
+    create: async () => undefined,
+    close: async () => "missing" as const
+  }).listen(0, '127.0.0.1');
   try {
     await once(server, 'listening');
     const address = server.address();
