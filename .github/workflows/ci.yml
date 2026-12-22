@@ -17,6 +17,18 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm test
+      - name: Install pinned gVisor on the disposable Linux runner
+        working-directory: ${{ runner.temp }}
+        run: |
+          uname -srmo
+          curl -fsSL --retry 3 https://storage.googleapis.com/gvisor/releases/pool/20261222.0/binary-amd64/runsc.deb -o runsc.deb
+          echo '5ba15f08ab033742452e77b51ff612df9b7cdbb134982cb68ae797fdc1d52648  runsc.deb' | sha256sum -c -
+          dpkg-deb -x runsc.deb gvisor
+          sudo install -m 755 "$(find gvisor -type f -name runsc -print -quit)" /usr/local/bin/runsc
+          runsc --version
+          sudo /usr/local/bin/runsc install
+          sudo systemctl restart docker
+          docker info --format '{{json .Runtimes.runsc}}'
       - run: sh scripts/test-fixture.sh
       - name: Test PostgreSQL outage and recovery
         run: |

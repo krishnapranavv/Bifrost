@@ -28,7 +28,7 @@ async function main() {
   const result = await runFixture();
   if (result.exitCode !== 0 || result.truncated || result.stderr ||
       result.stdout.trim() !== '{"total": 15}') {
-    throw new Error('Unexpected fixture result');
+    throw new Error('Unexpected fixture result: ' + JSON.stringify(result));
   }
   process.stdout.write(result.stdout);
 }

@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { Readable } from 'node:stream';
-import { Capture, localDocker, removeFixture, runFixture } from '../src/runtime/docker.js';
+import { Capture, IsolationUnavailable, localDocker, removeFixture, runFixture } from '../src/runtime/docker.js';
 
 it('drains excess output while retaining only the first 64 KiB', () => {
   const output = new Capture();
@@ -52,3 +52,31 @@ dockerTest('separates stderr and preserves nonzero exit status', async () => {
     exitCode: 3, stdout: '', stderr: 'oops', truncated: false
   });
 }, 30000);
+
+it('rejects a Linux daemon without runsc before creating a container', async () => {
+  const docker = localDocker();
+  vi.spyOn(docker, 'info').mockResolvedValue({ OSType: 'linux', Runtimes: { runc: {} } });
+  const create = vi.spyOn(docker, 'createContainer');
+  await expect(runFixture(docker)).rejects.toThrow(IsolationUnavailable);
+  expect(create).not.toHaveBeenCalled();
+});
+
+dockerTest('refuses a mismatched runtime before start and removes the container', async () => {
+  const docker = localDocker();
+  const get = docker.getContainer.bind(docker);
+  const containers = vi.spyOn(docker, 'getContainer').mockImplementation(id => {
+    const container = get(id);
+    const inspect = container.inspect.bind(container);
+    vi.spyOn(container, 'inspect').mockImplementationOnce(async () => {
+      const info = await inspect();
+      info.HostConfig.Runtime = 'runc';
+      return info;
+    });
+    vi.spyOn(container, 'start');
+    return container;
+  });
+  await expect(runFixture(docker)).rejects.toThrow(IsolationUnavailable);
+  const container = containers.mock.results[0].value;
+  expect(container.start).not.toHaveBeenCalled();
+  await expect(container.inspect()).rejects.toMatchObject({ statusCode: 404 });
+});

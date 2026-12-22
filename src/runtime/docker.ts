@@ -59,7 +59,19 @@ export async function removeFixture(container: Docker.Container) {
   throw new Error('Fixture removal could not be confirmed');
 }
 
+export class IsolationUnavailable extends Error {
+  constructor() {
+    super('Docker must provide the runsc runtime on Linux');
+  }
+}
+
+export async function requireRunsc(docker = localDocker()) {
+  const info = await docker.info();
+  if (info.OSType !== 'linux' || !info.Runtimes?.runsc) throw new IsolationUnavailable();
+}
+
 export async function runFixture(docker = localDocker()) {
+  await requireRunsc(docker);
   const image = (await readFile('.bifrost/python-image-id', 'utf8')).trim();
   const current = await docker.getImage('bifrost-python:fixture').inspect();
   if (!/^sha256:[a-f0-9]{64}$/.test(image) || current.Id !== image) {
@@ -70,13 +82,15 @@ export async function runFixture(docker = localDocker()) {
     Image: image, User: '10001:10001', Tty: false,
     Labels: { 'bifrost.fixture': randomUUID() },
     HostConfig: {
-      NetworkMode: 'none', ReadonlyRootfs: true, CapDrop: ['ALL'],
+      Runtime: 'runsc', NetworkMode: 'none', ReadonlyRootfs: true, CapDrop: ['ALL'],
       SecurityOpt: ['no-new-privileges'], PidsLimit: 32,
       Memory: 128 * 1024 * 1024, NanoCpus: 500_000_000,
       LogConfig: { Type: 'json-file', Config: { 'max-size': '1m', 'max-file': '1' } }
     }
   });
   try {
+    const configured = await container.inspect();
+    if (configured.HostConfig.Runtime !== 'runsc') throw new IsolationUnavailable();
     await container.start();
     const stdout = new Capture();
     const stderr = new Capture();
