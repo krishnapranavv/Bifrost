@@ -107,3 +107,29 @@ No container starts. Execution and automatic expiry are not enabled yet.
 DELETE closes a requested session and returns 204, including on repeat calls.
 GET retains the closed record. Both routes hide other owners' records with 404.
 A session requiring runtime cleanup returns 409 on deletion.
+
+## Trusted Python fixture
+
+On macOS, start Docker Desktop with Linux containers. On a Linux host or VM,
+install Docker Engine and the Compose plugin. Verify the active daemon with
+`docker info` and `docker compose version`. The first build needs registry
+access to fetch the pinned Python base. No local Python installation is needed.
+
+```sh
+npm run fixture:build
+npm run fixture:run
+```
+
+Building approves the local image ID in .bifrost/python-image-id. Review the
+Dockerfile and script before rebuilding. The runner rejects a changed tag
+and launches the approved ID directly. Keep the checkout and Docker daemon
+under trusted local control.
+
+The fixed script sums two sales rows and prints `{"total": 15}`. It runs as
+UID 10001 with networking disabled, a read-only filesystem, no host mounts
+and no forwarded credentials. Docker removes the container on exit.
+Run `sh scripts/test-fixture.sh` to rebuild and test both acceptance and rejection.
+
+This smoke test is separate from the API. Only use trusted fixtures here.
+Untrusted workloads require verified runsc support and isolation checks on
+the chosen Linux host or VM.

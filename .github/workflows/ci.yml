@@ -17,6 +17,7 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm test
+      - run: sh scripts/test-fixture.sh
       - name: Test PostgreSQL outage and recovery
         run: |
           export POSTGRES_PASSWORD="$(openssl rand -hex 24)"
