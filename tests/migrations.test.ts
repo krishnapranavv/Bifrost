@@ -1,3 +1,4 @@
+import { sessionReader } from '../src/store/sessions.js';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { cp, mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -32,6 +33,9 @@ it.skipIf(process.env.TEST_POSTGRES !== '1')('installs once and rolls back faile
         VALUES ($1,$2,$3,now()+interval '1 hour') RETURNING id`;
       await expect(client.query(insert, ['owner','csv',2])).rejects.toMatchObject({ code: '23503' });
       const session = (await client.query(insert, ['owner','csv',1])).rows[0];
+      const read = sessionReader(client);
+      expect(await read(session.id, "owner")).toMatchObject({ id: session.id });
+      expect(await read(session.id, "other")).toBeUndefined();
       await expect(client.query('INSERT INTO reservations VALUES ($1,$2,$3,$4)',
         [session.id, -1, 256, 16])).rejects.toMatchObject({ code: '23514' });
 
