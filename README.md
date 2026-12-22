@@ -196,3 +196,36 @@ readable after session closure. The worker checks a one-minute queue deadline
 before starting. With no worker, jobs stay queued. Forced interruption can leave
 a running record pending recovery. Runtime deadlines and restart reconciliation
 belong to the later lifecycle work.
+
+## Session policies
+
+Apply migration 004 before starting the updated API and worker. Every session
+keeps its original policy name and version. Publish a new version to change
+permissions. PostgreSQL rejects edits, deletions and session repinning.
+
+A policy must specify `"default":"deny"`. Without a fixture permission the
+session can be inspected and closed but cannot submit work. Only the fixed
+CSV action is supported. For example, a trusted administrator can insert this
+policy into PostgreSQL:
+
+```sql
+INSERT INTO policies (name, version, definition)
+VALUES ('small-csv', 1, '{"default":"deny","fixture":"csv","limits":{"outputBytes":10}}');
+```
+
+The API checks the pinned rules before queueing. The worker checks them again
+before dispatch. Unknown fields and unsupported actions are rejected.
+Omitted limits use the host ceilings below. Overrides must be positive integers
+at or below those ceilings.
+
+| Field | Maximum |
+|---|---:|
+| cpuMillis | 500 |
+| memoryMiB | 128 |
+| processes | 32 |
+| outputBytes | 65536 per stream |
+
+The example truncates the captured output to ten bytes. The image, gVisor
+requirement, disabled network and read-only filesystem stay fixed.
+Publishing a stricter version does not revoke existing sessions. Close them
+when the old permission should no longer be used.

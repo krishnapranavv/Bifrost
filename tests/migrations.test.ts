@@ -34,7 +34,7 @@ it.skipIf(process.env.TEST_POSTGRES !== '1')('checks migrations, session lifecyc
       await checkSessionFlow(config);
       const insert = `INSERT INTO sessions (owner_id,policy_name,policy_version,expires_at)
         VALUES ($1,$2,$3,now()+interval '1 hour') RETURNING id`;
-      await expect(client.query(insert, ['owner','csv',2])).rejects.toMatchObject({ code: '23503' });
+      await expect(client.query(insert, ['owner','csv',999])).rejects.toMatchObject({ code: '23503' });
       const session = (await client.query(insert, ['owner','csv',1])).rows[0];
       const { read } = sessionStore(client);
       expect(await read(session.id, "owner")).toMatchObject({ id: session.id });
