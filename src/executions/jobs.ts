@@ -1,5 +1,5 @@
 import type { Pool } from 'pg';
-import { runFixture } from '../runtime/docker.js';
+import { IsolationUnavailable, runFixture } from '../runtime/docker.js';
 
 export function executionStore(pool: Pool) {
   async function submit(session: string, owner: string) {
@@ -60,8 +60,8 @@ export async function runNext(pool: Pool, run = runFixture) {
     try {
       result = await run();
       if (result.exitCode !== 0) error = 'fixture_failed';
-    } catch {
-      error = 'runtime_error';
+    } catch (cause) {
+      error = cause instanceof IsolationUnavailable ? 'isolation_unavailable' : 'runtime_error';
     }
   }
   await pool.query(`

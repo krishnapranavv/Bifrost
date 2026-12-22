@@ -110,7 +110,12 @@ A session requiring runtime cleanup returns 409 on deletion.
 
 ## Trusted Python fixture
 
-On macOS, start Docker Desktop with Linux containers. On a Linux host or VM,
+**BF-009 requires [gVisor on Linux](docs/gvisor.md) for every fixture run.**
+The runtime tests, database execution test and REST job demo require the
+same setup. On a Mac without runsc, use npm test for the unit suite.
+
+
+On a Linux host or VM,
 install Docker Engine and the Compose plugin. Verify the active daemon with
 `docker info` and `docker compose version`. The first build needs registry
 access to fetch the pinned Python base. No local Python installation is needed.
@@ -176,7 +181,7 @@ unset TOKEN
 
 The demo opens a session under trusted-csv version 1, submits the fixed
 calculation, prints its result and closes the session. Expect exit code 0
-and a total of 15. To exercise failure handling, run the worker from a fresh
+and a total of 15. On a host with runsc, test failure handling by starting the worker from a fresh
 checkout before approving the fixture. A missing image ID yields runtime_error.
 Stop the worker with Ctrl+C and run `docker compose down` to stop services.
 
