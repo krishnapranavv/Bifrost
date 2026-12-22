@@ -76,6 +76,36 @@ export async function checkSessionFlow(config: ClientConfig) {
     expect((await submit()).status).toBe(409);
     expect((await (await get(queued.id)).json()).state).toBe('succeeded');
 
+    // A new version cannot silently change a session's permissions.
+    const version2 = { default: 'deny', fixture: 'csv', limits: { outputBytes: 5 } };
+    await pool.query('INSERT INTO policies VALUES ($1, $2, $3)', ['csv', 2, version2]);
+    await expect(pool.query("UPDATE policies SET definition = '{}' WHERE name = 'csv' AND version = 1"))
+      .rejects.toMatchObject({ code: '23514' });
+    await expect(pool.query('UPDATE sessions SET policy_version = 2 WHERE id = $1', [session.id]))
+      .rejects.toMatchObject({ code: '23514' });
+    expect((await request('POST', url + '/executions', owner, fixture)).status).toBe(403);
+    const limited = await (await create(2)).json();
+    const limitedJob = await (await request('POST', '/' + limited.id + '/executions', owner, fixture)).json();
+    await runNext(pool);
+    expect(await (await get(limitedJob.id)).json()).toMatchObject({
+      state: 'succeeded', truncated: true, stdout: '{"tot'
+    });
+
+    // A denied job injected into the queue must never reach Docker.
+    const injected = await pool.query(`INSERT INTO executions (session_id,deadline)
+      VALUES ($1,now()+interval '1 minute') RETURNING id`, [session.id]);
+    const injectedId = injected.rows[0].id;
+    await pool.query('UPDATE sessions SET active_execution_id = $1 WHERE id = $2', [injectedId, session.id]);
+    let dispatched = false;
+    await runNext(pool, async () => { dispatched = true; throw new Error('unexpected dispatch'); });
+    expect(dispatched).toBe(false);
+    expect(await (await get(injectedId)).json()).toMatchObject({ state: 'failed', error_code: 'policy_denied' });
+    for (const invalid of [{}, { default: 'allow' }, { ...version2, limits: { processes: 33 } },
+      { ...version2, limits: { processes: '1' } }, { ...version2, limits: { memoryMiB: 1.5 } }]) {
+      await expect(pool.query('INSERT INTO policies VALUES ($1,$2,$3)', ['bad', 1, invalid]))
+        .rejects.toMatchObject({ code: '23514' });
+    }
+
     const concurrent = await Promise.all([request('DELETE', url), request('DELETE', url)]);
     expect(concurrent.map(r => r.status)).toEqual([204, 204]);
     expect((await request('DELETE', url)).status).toBe(204);

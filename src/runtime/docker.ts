@@ -1,3 +1,4 @@
+import { ceilings, type Limits } from '../policy/fixture.js';
 import Docker from 'dockerode';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
@@ -15,7 +16,11 @@ export function localDocker() {
 
 // Continue draining after the limit so a full pipe cannot block the child.
 export class Capture extends Writable {
-  private readonly bytes = Buffer.alloc(64 * 1024);
+  private readonly bytes: Buffer;
+  constructor(limit: number = ceilings.outputBytes) {
+    super();
+    this.bytes = Buffer.alloc(limit);
+  }
   private used = 0;
   truncated = false;
 
@@ -70,7 +75,7 @@ export async function requireRunsc(docker = localDocker()) {
   if (info.OSType !== 'linux' || !info.Runtimes?.runsc) throw new IsolationUnavailable();
 }
 
-export async function runFixture(docker = localDocker()) {
+export async function runFixture(docker = localDocker(), limits: Limits = ceilings) {
   await requireRunsc(docker);
   const image = (await readFile('.bifrost/python-image-id', 'utf8')).trim();
   const current = await docker.getImage('bifrost-python:fixture').inspect();
@@ -83,8 +88,8 @@ export async function runFixture(docker = localDocker()) {
     Labels: { 'bifrost.fixture': randomUUID() },
     HostConfig: {
       Runtime: 'runsc', NetworkMode: 'none', ReadonlyRootfs: true, CapDrop: ['ALL'],
-      SecurityOpt: ['no-new-privileges'], PidsLimit: 32,
-      Memory: 128 * 1024 * 1024, NanoCpus: 500_000_000,
+      SecurityOpt: ['no-new-privileges'], PidsLimit: limits.processes,
+      Memory: limits.memoryMiB * 1024 * 1024, NanoCpus: limits.cpuMillis * 1_000_000,
       LogConfig: { Type: 'json-file', Config: { 'max-size': '1m', 'max-file': '1' } }
     }
   });
@@ -92,8 +97,8 @@ export async function runFixture(docker = localDocker()) {
     const configured = await container.inspect();
     if (configured.HostConfig.Runtime !== 'runsc') throw new IsolationUnavailable();
     await container.start();
-    const stdout = new Capture();
-    const stderr = new Capture();
+    const stdout = new Capture(limits.outputBytes);
+    const stderr = new Capture(limits.outputBytes);
     const logs = await container.logs({ follow: true, stdout: true, stderr: true });
     docker.modem.demuxStream(logs, stdout, stderr);
     const [exit] = await Promise.all([container.wait(), finished(logs)]);
