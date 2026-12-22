@@ -2,18 +2,15 @@
 import csv
 import json
 import os
-from pathlib import Path
+import socket
 import sys
 
 if len(sys.argv) != 1 or os.getuid() != 10001:
     sys.exit("Unexpected arguments or user")
-# Docker Desktop may expose inactive tunnel devices. Check the Linux IFF_UP bit.
-for device in Path("/sys/class/net").iterdir():
-    if not device.is_dir():
-        continue
-    flags = int((device / "flags").read_text(), 16)
-    if device.name != "lo" and flags & 1:
-        sys.exit("Unexpected active network interface")
+# Check the sandbox interfaces through the socket API, without relying
+# on host-specific files under /sys/class/net.
+if any(name != "lo" for _, name in socket.if_nameindex()):
+    sys.exit("Unexpected sandbox network interface")
 if os.path.exists("/var/run/docker.sock") or any(
     key in os.environ for key in ("POSTGRES_PASSWORD", "BIFROST_TOKENS", "BIFROST_TEST_SECRET")
 ):
