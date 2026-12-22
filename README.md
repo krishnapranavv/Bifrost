@@ -80,4 +80,30 @@ unset TOKEN
 
 A missing or invalid token returns 401. With a valid token, expect 404 for
 the example ID unless that session belongs to you. The lookup returns 200
-for an owned session. Session creation arrives in BF-005.
+for an owned session.
+
+## Session lifecycle
+
+Use an authenticated owner and an existing policy version. To set up a local
+demo after migrations, insert a deny-all policy with no execution permissions.
+
+```sh
+docker compose exec postgres psql -U bifrost -d bifrost -c \
+  "INSERT INTO policies (name, version, definition) VALUES ('demo', 1, '{\"default\":\"deny\"}') ON CONFLICT DO NOTHING"
+read -rs 'TOKEN?Token: '
+base=http://localhost:8080/v1/sessions
+curl -i -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"policy":"demo","version":1}' "$base"
+# Copy the returned id when prompted.
+read 'ID?Session ID: '
+curl -i -H "Authorization: Bearer $TOKEN" "$base/$ID"
+curl -i -X DELETE -H "Authorization: Bearer $TOKEN" "$base/$ID"
+curl -i -H "Authorization: Bearer $TOKEN" "$base/$ID"
+unset TOKEN
+```
+
+POST returns 201 and records a requested session with a one-hour expiry timestamp.
+No container starts. Execution and automatic expiry are not enabled yet.
+DELETE closes a requested session and returns 204, including on repeat calls.
+GET retains the closed record. Both routes hide other owners' records with 404.
+A session requiring runtime cleanup returns 409 on deletion.

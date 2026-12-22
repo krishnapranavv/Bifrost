@@ -1,4 +1,5 @@
-import { sessionReader } from '../src/store/sessions.js';
+import { checkSessionFlow } from './session-flow.js';
+import { sessionStore } from '../src/store/sessions.js';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { cp, mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -8,7 +9,7 @@ import { Client } from 'pg';
 import { expect, it } from 'vitest';
 import { migrate } from '../src/store/migrations.js';
 
-it.skipIf(process.env.TEST_POSTGRES !== '1')('installs once and rolls back failed migrations', async () => {
+it.skipIf(process.env.TEST_POSTGRES !== '1')('checks migrations, session lifecycle and rollback', async () => {
   const password = randomUUID();
   const docker = (...args: string[]) => execFileSync('docker', args, {
     encoding: 'utf8', env: { ...process.env, POSTGRES_PASSWORD: password }
@@ -21,7 +22,8 @@ it.skipIf(process.env.TEST_POSTGRES !== '1')('installs once and rolls back faile
     await expect.poll(() => docker('inspect', '-f', '{{.State.Health.Status}}', id),
       { timeout: 35000, interval: 500 }).toBe('healthy');
     const port = Number(docker('port', id, '5432/tcp').split(':').at(-1));
-    const client = new Client({ host: '127.0.0.1', port, user: 'postgres', database: 'postgres', password });
+    const config = { host: '127.0.0.1', port, user: 'postgres', database: 'postgres', password };
+    const client = new Client(config);
     await client.connect();
     try {
       await cp('db/migrations', dir, { recursive: true });
@@ -29,11 +31,12 @@ it.skipIf(process.env.TEST_POSTGRES !== '1')('installs once and rolls back faile
       expect(applied).toContain('001_sessions.sql');
       expect(await migrate(client, dir)).toEqual([]);
       await client.query('INSERT INTO policies VALUES ($1, $2, $3)', ['csv', 1, {}]);
+      await checkSessionFlow(config);
       const insert = `INSERT INTO sessions (owner_id,policy_name,policy_version,expires_at)
         VALUES ($1,$2,$3,now()+interval '1 hour') RETURNING id`;
       await expect(client.query(insert, ['owner','csv',2])).rejects.toMatchObject({ code: '23503' });
       const session = (await client.query(insert, ['owner','csv',1])).rows[0];
-      const read = sessionReader(client);
+      const { read } = sessionStore(client);
       expect(await read(session.id, "owner")).toMatchObject({ id: session.id });
       expect(await read(session.id, "other")).toBeUndefined();
       await expect(client.query('INSERT INTO reservations VALUES ($1,$2,$3,$4)',

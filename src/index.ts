@@ -1,5 +1,5 @@
 import { tokenResolver } from './auth/tokens.js';
-import { sessionReader } from './store/sessions.js';
+import { sessionStore } from './store/sessions.js';
 import { Pool } from 'pg';
 import { pino } from 'pino';
 import { createApp } from './app.js';
@@ -13,7 +13,7 @@ pool.on('error', () => log.warn('Idle database connection lost'));
 
 const app = createApp(async () => {
   await pool.query('SELECT 1');
-}, sessionReader(pool), tokenResolver(process.env.BIFROST_TOKENS));
+}, sessionStore(pool), tokenResolver(process.env.BIFROST_TOKENS));
 const server = app.listen(config.port, () => {
   log.info({ port: config.port }, 'API listening');
 });
