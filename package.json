@@ -16,7 +16,9 @@
     "test": "vitest run --dir tests",
     "start": "node --env-file-if-exists=.env dist/src/index.js",
     "db:migrate": "node dist/src/migrate.js",
-    "test:db": "TEST_POSTGRES=1 vitest run --dir tests migrations.test.ts"
+    "test:db": "TEST_POSTGRES=1 vitest run --dir tests migrations.test.ts",
+    "fixture:build": "node scripts/fixture.mjs build",
+    "fixture:run": "node scripts/fixture.mjs run"
   },
   "private": true,
   "dependencies": {
