@@ -16,23 +16,31 @@ export function sessionInput(value: unknown) {
 }
 
 const parse = express.json({ limit: '8kb', inflate: false });
-export const validateSessionBody: RequestHandler = (req, res, next) => {
-  if (!req.is('application/json')) {
-    res.status(415).json({ error: 'json_required' });
-    return;
-  }
-  parse(req, res, (error?: { status?: number }) => {
-    if (error) {
-      const status = error.status === 413 || error.status === 415 ? error.status : 400;
-      res.status(status).json({ error: status === 413 ? 'body_too_large' : 'invalid_json' });
+function validateBody(check: (value: unknown) => unknown, code: string): RequestHandler {
+  return (req, res, next) => {
+    if (!req.is('application/json')) {
+      res.status(415).json({ error: 'json_required' });
       return;
     }
-    const input = sessionInput(req.body);
-    if (!input) {
-      res.status(400).json({ error: 'invalid_session' });
-      return;
-    }
-    res.locals.input = input;
-    next();
-  });
-};
+    parse(req, res, (error?: { status?: number }) => {
+      if (error) {
+        const status = error.status === 413 || error.status === 415 ? error.status : 400;
+        res.status(status).json({ error: status === 413 ? 'body_too_large' : 'invalid_json' });
+        return;
+      }
+      const input = check(req.body);
+      if (!input) {
+        res.status(400).json({ error: code });
+        return;
+      }
+      res.locals.input = input;
+      next();
+    });
+  };
+}
+
+export const validateSessionBody = validateBody(sessionInput, 'invalid_session');
+export const validateFixture = validateBody(value => {
+  if (value && typeof value === 'object' && Object.keys(value).length === 1 &&
+      'fixture' in value && value.fixture === 'csv') return value;
+}, 'invalid_fixture');

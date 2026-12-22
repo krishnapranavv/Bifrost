@@ -55,7 +55,7 @@ and add the next numbered file under `db/migrations/` for each schema change.
 Use three digits and a descriptive name, such as `003_session_index.sql`.
 Keep transaction control in the runner.
 
-Run `npm run test:db` with Docker running to test setup, constraints, reruns,
+Run `npm run fixture:build` then `npm run test:db` with Docker running to test setup, constraints, reruns,
 rollback and changed files in a disposable PostgreSQL container.
 
 ## Local API access
@@ -103,7 +103,7 @@ unset TOKEN
 ```
 
 POST returns 201 and records a requested session with a one-hour expiry timestamp.
-No container starts. Execution and automatic expiry are not enabled yet.
+Creation starts no container. Automatic expiry is not enabled yet.
 DELETE closes a requested session and returns 204, including on repeat calls.
 GET retains the closed record. Both routes hide other owners' records with 404.
 A session requiring runtime cleanup returns 409 on deletion.
@@ -147,5 +147,47 @@ per stream, reports truncation and returns the process exit code. Cleanup
 runs even if startup fails and checks that Docker can no longer find the ID.
 
 Run `npm run test:runtime` after building the fixture. Tests use real temporary
-containers and simulate startup failure and nonzero output. REST execution
+containers and simulate startup failure and nonzero output. Arbitrary code
 is still disabled.
+
+## Run the trusted CSV job through REST
+
+Use a local .env with POSTGRES_PASSWORD and BIFROST_TOKENS configured as above.
+The worker runs on the host so only it needs Docker access. The worker override
+publishes PostgreSQL on 127.0.0.1:55432. Start one worker from the repository root.
+
+```sh
+npm ci
+npm run build
+npm run fixture:build
+docker compose -f compose.yaml -f compose.worker.yaml up -d --build
+docker compose -f compose.yaml -f compose.worker.yaml run --rm --no-deps api npm run db:migrate
+npm run worker
+```
+
+In another zsh terminal, paste just one configured token. Set PORT if your API
+uses a port other than 8080.
+
+```sh
+read -rs 'TOKEN?Token: '
+BIFROST_TOKEN="$TOKEN" node scripts/demo-execution.mjs
+unset TOKEN
+```
+
+The demo opens a session under trusted-csv version 1, submits the fixed
+calculation, prints its result and closes the session. Expect exit code 0
+and a total of 15. To exercise failure handling, run the worker from a fresh
+checkout before approving the fixture. A missing image ID yields runtime_error.
+Stop the worker with Ctrl+C and run `docker compose down` to stop services.
+
+| Request | Behavior |
+|---|---|
+| POST /v1/sessions/{id}/executions | Only accepts `{"fixture":"csv"}`. Returns 202, an execution ID and a Location header. |
+| GET /v1/executions/{id} | Returns the owner's queued, running, succeeded or failed record with bounded output and exit status. |
+
+Other policies are denied. Unknown fields, including code and commands, are rejected.
+Concurrent submissions and deletion while a job is active return 409. Results remain
+readable after session closure. The worker checks a one-minute queue deadline
+before starting. With no worker, jobs stay queued. Forced interruption can leave
+a running record pending recovery. Runtime deadlines and restart reconciliation
+belong to the later lifecycle work.

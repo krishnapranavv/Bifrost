@@ -1,0 +1,5 @@
+# Only the trusted host worker needs a published database port.
+services:
+  postgres:
+    ports:
+      - "127.0.0.1:55432:5432"

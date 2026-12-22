@@ -21,7 +21,8 @@
     "fixture:build": "node scripts/fixture.mjs build",
     "fixture:run": "node scripts/fixture.mjs run",
     "prefixture:run": "npm run build",
-    "test:runtime": "TEST_RUNTIME=1 vitest run --dir tests runtime.test.ts"
+    "test:runtime": "TEST_RUNTIME=1 vitest run --dir tests runtime.test.ts",
+    "worker": "node --env-file=.env dist/src/worker.js"
   },
   "private": true,
   "dependencies": {
