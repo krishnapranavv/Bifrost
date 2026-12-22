@@ -1,5 +1,6 @@
 {
   "devDependencies": {
+    "@types/dockerode": "^4.0.2",
     "@types/express": "^5.0.6",
     "@types/node": "^24.19.5",
     "@types/pg": "^8.23.1",
@@ -18,10 +19,13 @@
     "db:migrate": "node dist/src/migrate.js",
     "test:db": "TEST_POSTGRES=1 vitest run --dir tests migrations.test.ts",
     "fixture:build": "node scripts/fixture.mjs build",
-    "fixture:run": "node scripts/fixture.mjs run"
+    "fixture:run": "node scripts/fixture.mjs run",
+    "prefixture:run": "npm run build",
+    "test:runtime": "TEST_RUNTIME=1 vitest run --dir tests runtime.test.ts"
   },
   "private": true,
   "dependencies": {
+    "dockerode": "^5.0.1",
     "express": "^5.3.0",
     "pg": "^8.23.1",
     "pino": "^10.4.0"

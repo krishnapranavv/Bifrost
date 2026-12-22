@@ -7,7 +7,7 @@ const docker = (...args) => execFileSync('docker', args, {
   encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit']
 }).trim();
 
-function main() {
+async function main() {
   const command = process.argv[2];
   if (process.argv.length !== 3 || !['build', 'run'].includes(command)) {
     throw new Error('Expected build or run without additional arguments');
@@ -24,21 +24,17 @@ function main() {
     return;
   }
 
-  const approved = readFileSync(allowlist, 'utf8').trim();
-  const current = docker('image', 'inspect', '--format', '{{.Id}}', tag);
-  if (!/^sha256:[a-f0-9]{64}$/.test(approved) || current !== approved) {
-    throw new Error('Unapproved fixture image');
+  const { runFixture } = await import('../dist/src/runtime/docker.js');
+  const result = await runFixture();
+  if (result.exitCode !== 0 || result.truncated || result.stderr ||
+      result.stdout.trim() !== '{"total": 15}') {
+    throw new Error('Unexpected fixture result');
   }
-  // Use the verified immutable ID even if the tag changes after inspection.
-  const output = docker('run', '--rm', '--pull=never', '--network=none',
-    '--read-only', '--cap-drop=ALL', '--security-opt=no-new-privileges',
-    '--pids-limit=32', '--memory=128m', '--cpus=0.5', approved);
-  if (output !== '{"total": 15}') throw new Error('Unexpected fixture output');
-  console.log(output);
+  process.stdout.write(result.stdout);
 }
 
 try {
-  main();
+  await main();
 } catch (error) {
   console.error(error.message);
   process.exitCode = 1;
