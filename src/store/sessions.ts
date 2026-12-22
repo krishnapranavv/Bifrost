@@ -37,7 +37,7 @@ export function sessionStore(db: Pick<Pool, 'query'>) {
     const result = await db.query(
       `UPDATE sessions SET state = 'closed'
        WHERE id = $1 AND owner_id = $2 AND state = 'requested'
-         AND runtime_id IS NULL AND cleanup_status = 'none'`, [id, owner]
+         AND active_execution_id IS NULL AND runtime_id IS NULL AND cleanup_status = 'none'`, [id, owner]
     );
     if (result.rowCount) return 'closed';
     const current = await read(id, owner);

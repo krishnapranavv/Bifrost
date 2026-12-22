@@ -1,3 +1,4 @@
+import { executionStore, runNext } from '../src/executions/jobs.js';
 import { once } from 'node:events';
 import { expect } from 'vitest';
 import { Pool, type ClientConfig } from 'pg';
@@ -11,7 +12,7 @@ export async function checkSessionFlow(config: ClientConfig) {
   const owner = 'a'.repeat(64);
   const other = 'b'.repeat(64);
   const app = createApp(async () => {}, sessionStore(pool),
-    tokenResolver('alice:' + owner + ',bob:' + other));
+    tokenResolver('alice:' + owner + ',bob:' + other), executionStore(pool));
   const server = app.listen(0, '127.0.0.1');
   try {
     await once(server, 'listening');
@@ -34,7 +35,46 @@ export async function checkSessionFlow(config: ClientConfig) {
     expect((await request('DELETE', url, other)).status).toBe(404);
     expect((await request('DELETE', '/bad')).status).toBe(400);
     expect(await (await request('GET', url)).json()).toEqual(session);
-    expect((await request('POST', url + '/executions')).status).toBe(404);
+    const fixture = { fixture: 'csv' };
+    expect((await request('POST', url + '/executions', owner, fixture)).status).toBe(403);
+
+    const trusted = await (await request('POST', '', owner,
+      { policy: 'trusted-csv', version: 1 })).json();
+    const path = '/' + trusted.id;
+    const submit = (token = owner, body: object = fixture) =>
+      request('POST', path + '/executions', token, body);
+    expect((await submit(other)).status).toBe(404);
+    expect((await submit(owner, { ...fixture, code: 'ignored' })).status).toBe(400);
+    expect((await submit(owner, { fixture: 'other' })).status).toBe(400);
+    const submissions = await Promise.all([submit(), submit()]);
+    expect(submissions.map(r => r.status).sort()).toEqual([202, 409]);
+    const accepted = submissions.find(r => r.status === 202)!;
+    const queued = await accepted.json();
+    expect(queued.state).toBe('queued');
+    expect(accepted.headers.get('location')).toBe('/v1/executions/' + queued.id);
+    const get = (id: string, token = owner) => fetch(
+      'http://127.0.0.1:' + addr.port + '/v1/executions/' + id,
+      { headers: { authorization: 'Bearer ' + token } });
+    expect((await get(queued.id, other)).status).toBe(404);
+    expect((await request('DELETE', path)).status).toBe(409);
+    expect(await runNext(pool)).toBe(true);
+    expect(await (await get(queued.id)).json()).toMatchObject({
+      state: 'succeeded', exit_code: 0, stdout: '{"total": 15}\n', truncated: false
+    });
+    const second = await (await submit()).json();
+    let observed;
+    await runNext(pool, async () => {
+      observed = (await (await get(second.id)).json()).state;
+      throw new Error('private runtime details');
+    });
+    expect(observed).toBe('running');
+    const failed = await (await get(second.id)).json();
+    expect(failed).toMatchObject({ state: 'failed', error_code: 'runtime_error' });
+    expect(JSON.stringify(failed)).not.toContain('private runtime details');
+    expect(await runNext(pool)).toBe(false);
+    expect((await request('DELETE', path)).status).toBe(204);
+    expect((await submit()).status).toBe(409);
+    expect((await (await get(queued.id)).json()).state).toBe('succeeded');
 
     const concurrent = await Promise.all([request('DELETE', url), request('DELETE', url)]);
     expect(concurrent.map(r => r.status)).toEqual([204, 204]);

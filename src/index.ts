@@ -1,3 +1,4 @@
+import { executionStore } from './executions/jobs.js';
 import { tokenResolver } from './auth/tokens.js';
 import { sessionStore } from './store/sessions.js';
 import { Pool } from 'pg';
@@ -13,7 +14,7 @@ pool.on('error', () => log.warn('Idle database connection lost'));
 
 const app = createApp(async () => {
   await pool.query('SELECT 1');
-}, sessionStore(pool), tokenResolver(process.env.BIFROST_TOKENS));
+}, sessionStore(pool), tokenResolver(process.env.BIFROST_TOKENS), executionStore(pool));
 const server = app.listen(config.port, () => {
   log.info({ port: config.port }, 'API listening');
 });
