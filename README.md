@@ -133,3 +133,19 @@ Run `sh scripts/test-fixture.sh` to rebuild and test both acceptance and rejecti
 This smoke test is separate from the API. Only use trusted fixtures here.
 Untrusted workloads require verified runsc support and isolation checks on
 the chosen Linux host or VM.
+
+### Dockerode runtime adapter
+
+The build uses the Docker CLI. The runner uses Dockerode from Node.js on
+the host via ~/.docker/run/docker.sock or /var/run/docker.sock. Build and
+run against the same local daemon. Neither the API nor the fixture receives
+a Docker socket mount.
+
+The adapter checks the approved ID, labels each container, starts the fixed
+Python entrypoint and separates stdout from stderr. It retains up to 64 KiB
+per stream, reports truncation and returns the process exit code. Cleanup
+runs even if startup fails and checks that Docker can no longer find the ID.
+
+Run `npm run test:runtime` after building the fixture. Tests use real temporary
+containers and simulate startup failure and nonzero output. REST execution
+is still disabled.

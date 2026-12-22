@@ -14,3 +14,5 @@ if result=$(cd "$scratch" && node "$runner" run 2>&1); then
   exit 1
 fi
 test "$result" = "Unapproved fixture image"
+
+npm run test:runtime
