@@ -57,3 +57,27 @@ Keep transaction control in the runner.
 
 Run `npm run test:db` with Docker running to test setup, constraints, reruns,
 rollback and changed files in a disposable PostgreSQL container.
+
+## Local API access
+
+Health and readiness are public. Requests under /v1 require a bearer token.
+An empty BIFROST_TOKENS setting denies access to everyone.
+
+Generate a local token with `openssl rand -hex 32`. Add a line to your ignored
+.env file using the format `BIFROST_TOKENS=alice:<token>,bob:<another-token>`.
+Replace each placeholder with a different generated value. Keep tokens private.
+This local setup stores tokens in the API container environment.
+
+After applying migrations, run `docker compose up -d --build api`.
+In zsh, paste Alice's token at the prompt to inspect a session.
+
+```sh
+read -rs 'TOKEN?Token: '
+curl -i -H "Authorization: Bearer $TOKEN" \
+  http://localhost:8080/v1/sessions/00000000-0000-4000-8000-000000000001
+unset TOKEN
+```
+
+A missing or invalid token returns 401. With a valid token, expect 404 for
+the example ID unless that session belongs to you. The lookup returns 200
+for an owned session. Session creation arrives in BF-005.
