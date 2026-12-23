@@ -46,3 +46,23 @@ Tests also cover missing registration, mismatched configuration, failed start
 and repeated cleanup. The database test submits the job through REST.
 The checks rely on a trusted Docker daemon and its runtime registration.
 They do not certify isolation. Keep arbitrary workloads disabled.
+
+## Runtime limits and verification
+
+On a local Linux host using cgroup v2, run `sh scripts/test-fixture.sh` after
+changing the image or switching branches. The CSV fixture checks its user,
+network interfaces and read-only /tmp. The adapter inspects the container before
+starting it. The root filesystem and /tmp are read-only, shared memory is
+limited to 1 MiB and the memory-plus-swap budget equals the RAM limit.
+
+The runtime suite launches a short sleep and reads the live container's
+cpu.max, memory.max, memory.swap.max and pids.max from the host. These are
+kernel configuration checks. The task limit counts host tasks in the cgroup,
+not individual Python objects or a guaranteed number of guest processes.
+The suite requires access to the local daemon's Linux /proc and /sys.
+
+A 30-second execution timer starts after Docker confirms startup. On timeout
+the worker stops the container, verifies removal and records timed_out.
+The queue deadline is separate. Provisioning, cleanup and an unresponsive
+Docker daemon can extend total request time. These checks cover the trusted
+fixture only.
