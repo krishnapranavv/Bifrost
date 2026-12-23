@@ -1,4 +1,4 @@
-import { ceilings, type Limits } from '../policy/fixture.js';
+import { ceilings, parsePolicy, type Limits } from '../policy/fixture.js';
 import Docker from 'dockerode';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
@@ -66,7 +66,7 @@ export async function removeFixture(container: Docker.Container) {
 
 export class IsolationUnavailable extends Error {
   constructor() {
-    super('Docker must provide the runsc runtime on Linux');
+    super('Required sandbox isolation unavailable');
   }
 }
 
@@ -75,7 +75,35 @@ export async function requireRunsc(docker = localDocker()) {
   if (info.OSType !== 'linux' || !info.Runtimes?.runsc) throw new IsolationUnavailable();
 }
 
-export async function runFixture(docker = localDocker(), limits: Limits = ceilings) {
+export class ExecutionTimeout extends Error {
+  constructor() { super('Fixture execution deadline exceeded'); }
+}
+
+const scratch = 'ro,nosuid,nodev,noexec,size=1m';
+const shmBytes = 1024 * 1024;
+
+export function verifySandbox(info: Docker.ContainerInspectInfo, limits: Limits) {
+  const host = info.HostConfig;
+  const memory = limits.memoryMiB * 1024 * 1024;
+  if (info.Config.User !== '10001:10001' || host.Privileged !== false ||
+      host.Runtime !== 'runsc' || host.NetworkMode !== 'none' ||
+      !host.ReadonlyRootfs || host.Tmpfs?.['/tmp'] !== scratch ||
+      Object.keys(host.Tmpfs).length !== 1 || host.ShmSize !== shmBytes ||
+      host.CapAdd?.length || !host.CapDrop?.includes('ALL') ||
+      !host.SecurityOpt?.includes('no-new-privileges') || info.Mounts.length ||
+      host.PidsLimit !== limits.processes || host.Memory !== memory ||
+      host.MemorySwap !== memory || host.NanoCpus !== limits.cpuMillis * 1_000_000) {
+    throw new IsolationUnavailable();
+  }
+}
+
+export async function runFixture(docker = localDocker(), limits: Limits = ceilings,
+  timeoutMs = 30_000) {
+  const policy = parsePolicy({ default: 'deny', fixture: 'csv', limits });
+  if (!policy || !Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 30_000) {
+    throw new IsolationUnavailable();
+  }
+  limits = policy.limits;
   await requireRunsc(docker);
   const image = (await readFile('.bifrost/python-image-id', 'utf8')).trim();
   const current = await docker.getImage('bifrost-python:fixture').inspect();
@@ -87,16 +115,28 @@ export async function runFixture(docker = localDocker(), limits: Limits = ceilin
     Image: image, User: '10001:10001', Tty: false,
     Labels: { 'bifrost.fixture': randomUUID() },
     HostConfig: {
-      Runtime: 'runsc', NetworkMode: 'none', ReadonlyRootfs: true, CapDrop: ['ALL'],
+      Tmpfs: { '/tmp': scratch }, ShmSize: shmBytes,
+      Privileged: false, Runtime: 'runsc', NetworkMode: 'none', ReadonlyRootfs: true, CapDrop: ['ALL'],
       SecurityOpt: ['no-new-privileges'], PidsLimit: limits.processes,
-      Memory: limits.memoryMiB * 1024 * 1024, NanoCpus: limits.cpuMillis * 1_000_000,
+      Memory: limits.memoryMiB * 1024 * 1024, MemorySwap: limits.memoryMiB * 1024 * 1024,
+      NanoCpus: limits.cpuMillis * 1_000_000,
       LogConfig: { Type: 'json-file', Config: { 'max-size': '1m', 'max-file': '1' } }
     }
   });
+  let timer: NodeJS.Timeout | undefined;
   try {
-    const configured = await container.inspect();
-    if (configured.HostConfig.Runtime !== 'runsc') throw new IsolationUnavailable();
+    verifySandbox(await container.inspect(), limits);
     await container.start();
+    const deadline = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new ExecutionTimeout()), timeoutMs);
+    });
+    return await Promise.race([collect(), deadline]);
+  } finally {
+    clearTimeout(timer);
+    await removeFixture(container);
+  }
+
+  async function collect() {
     const stdout = new Capture(limits.outputBytes);
     const stderr = new Capture(limits.outputBytes);
     const logs = await container.logs({ follow: true, stdout: true, stderr: true });
@@ -107,7 +147,5 @@ export async function runFixture(docker = localDocker(), limits: Limits = ceilin
       exitCode: exit.StatusCode as number, stdout: stdout.text(), stderr: stderr.text(),
       truncated: stdout.truncated || stderr.truncated
     };
-  } finally {
-    await removeFixture(container);
   }
 }

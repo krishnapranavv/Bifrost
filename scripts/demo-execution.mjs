@@ -19,7 +19,7 @@ const job = await request('POST', path + '/executions', { fixture: 'csv' });
 console.log('Execution', job.id);
 for (let i = 0; i < 140; i++) {
   const result = await request('GET', 'executions/' + job.id);
-  if (['succeeded', 'failed'].includes(result.state)) {
+  if (['succeeded', 'failed', 'timed_out'].includes(result.state)) {
     console.log(result);
     await request('DELETE', path);
     console.log('Session closed');
