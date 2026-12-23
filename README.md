@@ -159,7 +159,7 @@ is still disabled.
 
 Use a local .env with POSTGRES_PASSWORD and BIFROST_TOKENS configured as above.
 The worker runs on the host so only it needs Docker access. The worker override
-publishes PostgreSQL on 127.0.0.1:55432. Start one worker from the repository root.
+publishes PostgreSQL on 127.0.0.1:55432. Set BIFROST_DB_PORT to change that port for a second test stack. Start one worker from the repository root.
 
 ```sh
 npm ci
