@@ -79,12 +79,17 @@ export class ExecutionTimeout extends Error {
   constructor() { super('Fixture execution deadline exceeded'); }
 }
 
+const scratch = 'ro,nosuid,nodev,noexec,size=1m';
+const shmBytes = 1024 * 1024;
+
 export function verifySandbox(info: Docker.ContainerInspectInfo, limits: Limits) {
   const host = info.HostConfig;
   const memory = limits.memoryMiB * 1024 * 1024;
   if (info.Config.User !== '10001:10001' || host.Privileged !== false ||
       host.Runtime !== 'runsc' || host.NetworkMode !== 'none' ||
-      !host.ReadonlyRootfs || host.CapAdd?.length || !host.CapDrop?.includes('ALL') ||
+      !host.ReadonlyRootfs || host.Tmpfs?.['/tmp'] !== scratch ||
+      Object.keys(host.Tmpfs).length !== 1 || host.ShmSize !== shmBytes ||
+      host.CapAdd?.length || !host.CapDrop?.includes('ALL') ||
       !host.SecurityOpt?.includes('no-new-privileges') || info.Mounts.length ||
       host.PidsLimit !== limits.processes || host.Memory !== memory ||
       host.MemorySwap !== memory || host.NanoCpus !== limits.cpuMillis * 1_000_000) {
@@ -110,6 +115,7 @@ export async function runFixture(docker = localDocker(), limits: Limits = ceilin
     Image: image, User: '10001:10001', Tty: false,
     Labels: { 'bifrost.fixture': randomUUID() },
     HostConfig: {
+      Tmpfs: { '/tmp': scratch }, ShmSize: shmBytes,
       Privileged: false, Runtime: 'runsc', NetworkMode: 'none', ReadonlyRootfs: true, CapDrop: ['ALL'],
       SecurityOpt: ['no-new-privileges'], PidsLimit: limits.processes,
       Memory: limits.memoryMiB * 1024 * 1024, MemorySwap: limits.memoryMiB * 1024 * 1024,

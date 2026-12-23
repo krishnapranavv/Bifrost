@@ -17,7 +17,7 @@ if os.path.exists("/var/run/docker.sock") or any(
 ):
     sys.exit("Unexpected host access")
 
-# /tmp is normally writable by this UID. Require the read-only root mount.
+# gVisor can mount a separate writable tmpfs even with a read-only root.
 try:
     with open("/tmp/bifrost-write-check", "x"):
         pass
@@ -25,7 +25,7 @@ except OSError as error:
     if error.errno != errno.EROFS:
         raise
 else:
-    sys.exit("Unexpected writable root")
+    sys.exit("Unexpected writable temporary directory")
 
 sales = csv.DictReader(["item,amount", "book,12", "pen,3"])
 print(json.dumps({"total": sum(int(row["amount"]) for row in sales)}))
