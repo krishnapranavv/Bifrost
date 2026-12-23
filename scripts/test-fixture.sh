@@ -16,3 +16,14 @@ fi
 test "$result" = "Unapproved fixture image"
 
 npm run test:runtime
+
+# Exercise the same startup probe as the worker, with no database needed.
+node --input-type=module -e "import { verifyIsolation } from './dist/src/runtime/isolation.js'; await verifyIsolation()"
+worker="$PWD/dist/src/worker.js"
+if result=$(cd "$scratch" && POSTGRES_PASSWORD=test timeout 45s node "$worker" 2>&1); then
+  echo 'Worker accepted an unapproved image' >&2
+  exit 1
+else
+  test "$?" = 1
+fi
+printf '%s\n' "$result" | grep -F 'Isolation check failed'

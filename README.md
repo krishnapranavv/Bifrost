@@ -179,9 +179,12 @@ BIFROST_TOKEN="$TOKEN" node scripts/demo-execution.mjs
 unset TOKEN
 ```
 
-The demo uses trusted-csv version 2, uploads sample sales data, runs the fixed
-calculation and downloads a report with a total of 42 before closing the session. On a host with runsc, test failure handling by starting the worker from a fresh
-checkout before approving the fixture. A missing image ID yields runtime_error.
+On startup the worker checks isolation with a sample CSV before reading the queue.
+If it exits, check Docker, runsc and image approval, then restart the worker.
+See the [isolation checks and risks](docs/isolation.md).
+
+The demo verifies that trusted-csv v1 denies an upload (403), then uploads the
+same data under v2 and downloads a report with a total of 42.
 Stop the worker with Ctrl+C and run `docker compose down` to stop services.
 
 | Request | Behavior |
