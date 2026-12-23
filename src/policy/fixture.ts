@@ -11,8 +11,9 @@ function record(value: unknown): value is Record<string, unknown> {
 
 export function parsePolicy(value: unknown) {
   if (!record(value) || value.default !== 'deny') return;
-  if (Object.keys(value).some(k => !['default', 'fixture', 'limits'].includes(k))) return;
+  if (Object.keys(value).some(k => !['default', 'fixture', 'limits', 'artifacts'].includes(k))) return;
   if ('fixture' in value && value.fixture !== 'csv') return;
+  if ('artifacts' in value && (value.artifacts !== 'sales-summary' || value.fixture !== 'csv')) return;
   const limits: Limits = { ...ceilings };
   if ('limits' in value) {
     if (!record(value.limits)) return;
@@ -23,5 +24,5 @@ export function parsePolicy(value: unknown) {
       limits[field] = n;
     }
   }
-  return { allowsCsv: value.fixture === 'csv', limits };
+  return { ...(value.artifacts ? { artifacts: true } : {}), allowsCsv: value.fixture === 'csv', limits };
 }

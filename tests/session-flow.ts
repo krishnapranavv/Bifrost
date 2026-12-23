@@ -1,3 +1,4 @@
+import { checkArtifacts } from './artifact-flow.js';
 import { ExecutionTimeout } from '../src/runtime/docker.js';
 import { executionStore, runNext } from '../src/executions/jobs.js';
 import { once } from 'node:events';
@@ -13,13 +14,14 @@ export async function checkSessionFlow(config: ClientConfig) {
   const owner = 'a'.repeat(64);
   const other = 'b'.repeat(64);
   const app = createApp(async () => {}, sessionStore(pool),
-    tokenResolver('alice:' + owner + ',bob:' + other), executionStore(pool));
+    tokenResolver('alice:' + owner + ',bob:' + other), executionStore(pool), pool);
   const server = app.listen(0, '127.0.0.1');
   try {
     await once(server, 'listening');
     const addr = server.address();
     if (!addr || typeof addr === 'string') throw new Error('Missing port');
     const base = 'http://127.0.0.1:' + addr.port + '/v1/sessions';
+    await checkArtifacts(pool, base, owner, other);
     const request = (method: string, suffix = '', token = owner, body?: object) =>
       fetch(base + suffix, {
         method, headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },

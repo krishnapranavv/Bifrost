@@ -1,3 +1,4 @@
+import { clearArtifacts } from '../artifacts/files.js';
 import { parsePolicy } from '../policy/fixture.js';
 import type { Pool } from 'pg';
 
@@ -42,10 +43,13 @@ export function sessionStore(db: Pick<Pool, 'query'>) {
        WHERE id = $1 AND owner_id = $2 AND state = 'requested'
          AND active_execution_id IS NULL AND runtime_id IS NULL AND cleanup_status = 'none'`, [id, owner]
     );
-    if (result.rowCount) return 'closed';
-    const current = await read(id, owner);
-    if (!current) return 'missing';
-    return current.state === 'closed' ? 'closed' : 'conflict';
+    if (!result.rowCount) {
+      const current = await read(id, owner);
+      if (!current) return 'missing';
+      if (current.state !== 'closed') return 'conflict';
+    }
+    await clearArtifacts(db, id, owner);
+    return 'closed';
   }
 
   return { create, read, close };

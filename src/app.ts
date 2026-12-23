@@ -1,3 +1,5 @@
+import type { Pool } from 'pg';
+import { artifactRoutes } from './artifacts/routes.js';
 import type { executionStore } from './executions/jobs.js';
 import express from 'express';
 
@@ -9,7 +11,8 @@ export function createApp(
   checkDatabase: () => Promise<void>,
   sessions: SessionStore,
   resolveOwner = tokenResolver(),
-  jobs?: ReturnType<typeof executionStore>
+  jobs?: ReturnType<typeof executionStore>,
+  pool?: Pool
 ) {
   const app = express();
   app.disable('x-powered-by');
@@ -44,6 +47,8 @@ export function createApp(
     }
     next();
   });
+
+  if (pool) app.use('/v1/sessions', artifactRoutes(pool));
 
   app.post('/v1/sessions', validateSessionBody, async (_req, res) => {
     try {
