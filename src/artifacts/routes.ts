@@ -1,3 +1,4 @@
+import { isUtf8 } from 'node:buffer';
 import express from 'express';
 import type { Pool } from 'pg';
 import { parsePolicy } from '../policy/fixture.js';
@@ -22,8 +23,8 @@ export function artifactRoutes(pool: Pool) {
     });
   }, async (req, res) => {
     const data = req.body;
-    if (!Buffer.isBuffer(data) || !data.length || data.includes(0) || !data.toString().startsWith('item,amount\n') &&
-        !data.toString().startsWith('item,amount\r\n')) {
+    if (!Buffer.isBuffer(data) || !isUtf8(data) || data.includes(0) ||
+        !/^item,amount\r?\n/.test(data.toString())) {
       res.status(400).json({ error: 'invalid_csv' });
       return;
     }
