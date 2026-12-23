@@ -1,3 +1,4 @@
+import { readArtifact, inputLimit, maxReports, storeArtifact } from '../artifacts/files.js';
 import { parsePolicy, type Limits } from '../policy/fixture.js';
 import type { Pool } from 'pg';
 import { ExecutionTimeout, IsolationUnavailable, runFixture } from '../runtime/docker.js';
@@ -9,8 +10,16 @@ export function executionStore(pool: Pool) {
         ON (p.name, p.version) = (s.policy_name, s.policy_version)
       WHERE s.id = $1 AND s.owner_id = $2`, [session, owner]);
     if (!lookup.rowCount) return { status: 404, body: { error: 'session_not_found' } };
-    if (!parsePolicy(lookup.rows[0].definition)?.allowsCsv) {
+    const policy = parsePolicy(lookup.rows[0].definition);
+    if (!policy?.allowsCsv) {
       return { status: 403, body: { error: 'fixture_denied' } };
+    }
+    if (policy.artifacts) {
+      const { rows } = await pool.query(`SELECT direction FROM artifacts WHERE session_id=$1`, [session]);
+      if (!rows.some(row => row.direction === 'input')) return { status: 409, body: { error: 'input_required' } };
+      if (rows.filter(row => row.direction === 'output').length >= maxReports) {
+        return { status: 409, body: { error: 'report_quota' } };
+      }
     }
     // One statement reserves the session and queues the job, or does neither.
     const result = await pool.query(`
@@ -30,18 +39,19 @@ export function executionStore(pool: Pool) {
 
   async function read(id: string, owner: string) {
     const result = await pool.query(`
-      SELECT e.id, e.session_id, e.state, e.exit_code, e.stdout, e.stderr,
+      SELECT a.id AS artifact_id, e.id, e.session_id, e.state, e.exit_code, e.stdout, e.stderr,
              e.truncated, e.error_code, e.queued_at, e.started_at, e.finished_at
       FROM executions e JOIN sessions s ON s.id = e.session_id
+      LEFT JOIN artifacts a ON a.execution_id=e.id
       WHERE e.id = $1 AND s.owner_id = $2`, [id, owner]);
     return result.rows[0];
   }
   return { submit, read };
 }
 
-type Runner = (limits: Limits) => ReturnType<typeof runFixture>;
+type Runner = (limits: Limits, input?: Buffer) => ReturnType<typeof runFixture>;
 
-export async function runNext(pool: Pool, run: Runner = limits => runFixture(undefined, limits)) {
+export async function runNext(pool: Pool, run: Runner = (limits, input) => runFixture(undefined, limits, 30_000, input)) {
   const claimed = await pool.query(`
     WITH candidate AS (
       SELECT e.id, p.definition, s.state AS session_state, s.expires_at
@@ -52,7 +62,7 @@ export async function runNext(pool: Pool, run: Runner = limits => runFixture(und
     )
     UPDATE executions e SET state = 'running', started_at = now()
     FROM candidate c WHERE e.id = c.id
-    RETURNING e.id, e.deadline > now() AND c.expires_at > now() AS valid,
+    RETURNING e.id, e.session_id, e.deadline > now() AND c.expires_at > now() AS valid,
               c.definition, c.session_state`);
   const job = claimed.rows[0];
   if (!job) return false;
@@ -64,7 +74,21 @@ export async function runNext(pool: Pool, run: Runner = limits => runFixture(und
   else if (!policy?.allowsCsv || job.session_state !== 'requested') error = 'policy_denied';
   else {
     try {
-      result = await run(policy.limits);
+      let input: Buffer | undefined;
+      if (policy.artifacts) {
+        const { rows } = await pool.query('SELECT direction, storage_ref, checksum FROM artifacts WHERE session_id=$1',
+          [job.session_id]);
+        const file = rows.find(row => row.direction === 'input');
+        if (!file || rows.length > maxReports) throw new Error('Artifact unavailable');
+        input = await readArtifact(file.storage_ref, file.checksum, inputLimit);
+      }
+      result = await run(policy.limits, input);
+      if (input && result.exitCode === 0) {
+        if (result.truncated || !/^\{"total": -?\d+\}\n$/.test(result.stdout)) {
+          throw new Error('Incomplete report');
+        }
+        await storeArtifact(pool, job.session_id, Buffer.from(result.stdout), job.id);
+      }
       if (result.exitCode !== 0) error = 'fixture_failed';
     } catch (cause) {
       if (cause instanceof ExecutionTimeout) error = 'execution_timeout';

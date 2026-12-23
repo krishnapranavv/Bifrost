@@ -2,8 +2,8 @@ import { ceilings, parsePolicy, type Limits } from '../policy/fixture.js';
 import Docker from 'dockerode';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
+import { readFile, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Writable } from 'node:stream';
 import { finished } from 'node:stream/promises';
@@ -82,15 +82,19 @@ export class ExecutionTimeout extends Error {
 const scratch = 'ro,nosuid,nodev,noexec,size=1m';
 const shmBytes = 1024 * 1024;
 
-export function verifySandbox(info: Docker.ContainerInspectInfo, limits: Limits) {
+export function verifySandbox(info: Docker.ContainerInspectInfo, limits: Limits, inputPath?: string) {
   const host = info.HostConfig;
+  const mount = info.Mounts[0];
+  if (inputPath ? info.Mounts.length !== 1 || mount.Type !== 'bind' ||
+      mount.Source !== inputPath || mount.Destination !== '/sales.csv' || mount.RW !== false
+    : info.Mounts.length !== 0) throw new IsolationUnavailable();
   const memory = limits.memoryMiB * 1024 * 1024;
   if (info.Config.User !== '10001:10001' || host.Privileged !== false ||
       host.Runtime !== 'runsc' || host.NetworkMode !== 'none' ||
       !host.ReadonlyRootfs || host.Tmpfs?.['/tmp'] !== scratch ||
       Object.keys(host.Tmpfs).length !== 1 || host.ShmSize !== shmBytes ||
       host.CapAdd?.length || !host.CapDrop?.includes('ALL') ||
-      !host.SecurityOpt?.includes('no-new-privileges') || info.Mounts.length ||
+      !host.SecurityOpt?.includes('no-new-privileges') ||
       host.PidsLimit !== limits.processes || host.Memory !== memory ||
       host.MemorySwap !== memory || host.NanoCpus !== limits.cpuMillis * 1_000_000) {
     throw new IsolationUnavailable();
@@ -98,7 +102,20 @@ export function verifySandbox(info: Docker.ContainerInspectInfo, limits: Limits)
 }
 
 export async function runFixture(docker = localDocker(), limits: Limits = ceilings,
-  timeoutMs = 30_000) {
+  timeoutMs = 30_000, input?: Buffer) {
+  if (!input) return execute(docker, limits, timeoutMs);
+  // Stage only a private snapshot. Docker never sees the shared artifact store.
+  const dir = await mkdtemp(join(tmpdir(), 'bifrost-input-'));
+  try {
+    const file = join(dir, 'sales.csv');
+    await writeFile(file, input, { flag: 'wx', mode: 0o444 });
+    return await execute(docker, limits, timeoutMs, file);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+async function execute(docker: Docker, limits: Limits, timeoutMs: number, inputPath?: string) {
   const policy = parsePolicy({ default: 'deny', fixture: 'csv', limits });
   if (!policy || !Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 30_000) {
     throw new IsolationUnavailable();
@@ -114,7 +131,9 @@ export async function runFixture(docker = localDocker(), limits: Limits = ceilin
   const container = await docker.createContainer({
     Image: image, User: '10001:10001', Tty: false,
     Labels: { 'bifrost.fixture': randomUUID() },
+    Cmd: inputPath ? ['sales'] : [],
     HostConfig: {
+      Mounts: inputPath ? [{ Type: 'bind', Source: inputPath, Target: '/sales.csv', ReadOnly: true }] : [],
       Tmpfs: { '/tmp': scratch }, ShmSize: shmBytes,
       Privileged: false, Runtime: 'runsc', NetworkMode: 'none', ReadonlyRootfs: true, CapDrop: ['ALL'],
       SecurityOpt: ['no-new-privileges'], PidsLimit: limits.processes,
@@ -125,7 +144,7 @@ export async function runFixture(docker = localDocker(), limits: Limits = ceilin
   });
   let timer: NodeJS.Timeout | undefined;
   try {
-    verifySandbox(await container.inspect(), limits);
+    verifySandbox(await container.inspect(), limits, inputPath);
     await container.start();
     const deadline = new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(new ExecutionTimeout()), timeoutMs);

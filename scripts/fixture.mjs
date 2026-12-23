@@ -13,7 +13,7 @@ async function main() {
     throw new Error('Expected build or run without additional arguments');
   }
   if (command === 'build') {
-    mkdirSync('.bifrost', { recursive: true });
+    mkdirSync('.bifrost/artifacts', { recursive: true, mode: 0o700 });
     docker('build', '--network=none', '--iidfile', '.bifrost/build-id',
       '--tag', tag, 'images/python');
     const built = readFileSync('.bifrost/build-id', 'utf8').trim();

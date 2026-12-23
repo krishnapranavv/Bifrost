@@ -1,4 +1,4 @@
-"""Fixed smoke test. No user code or input files."""
+"""Fixed smoke test. Only the approved CSV input is accepted."""
 import csv
 import errno
 import json
@@ -6,7 +6,7 @@ import os
 import socket
 import sys
 
-if len(sys.argv) != 1 or os.getuid() != 10001:
+if sys.argv[1:] not in ([], ["sales"]) or os.getuid() != 10001:
     sys.exit("Unexpected arguments or user")
 # Check the sandbox interfaces through the socket API, without relying
 # on host-specific files under /sys/class/net.
@@ -27,5 +27,15 @@ except OSError as error:
 else:
     sys.exit("Unexpected writable temporary directory")
 
-sales = csv.DictReader(["item,amount", "book,12", "pen,3"])
-print(json.dumps({"total": sum(int(row["amount"]) for row in sales)}))
+if sys.argv[1:]:
+    if os.access("/sales.csv", os.W_OK):
+        sys.exit("Writable CSV input")
+    with open("/sales.csv", encoding="utf-8", newline="") as source:
+        try:
+            total = sum(int(row["amount"]) for row in csv.DictReader(source, strict=True))
+        except (KeyError, ValueError, TypeError, csv.Error):
+            sys.exit("Invalid sales data")
+else:
+    sales = csv.DictReader(["item,amount", "book,12", "pen,3"])
+    total = sum(int(row["amount"]) for row in sales)
+print(json.dumps({"total": total}))

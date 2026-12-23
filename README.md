@@ -159,7 +159,7 @@ is still disabled.
 
 Use a local .env with POSTGRES_PASSWORD and BIFROST_TOKENS configured as above.
 The worker runs on the host so only it needs Docker access. The worker override
-publishes PostgreSQL on 127.0.0.1:55432. Start one worker from the repository root.
+publishes PostgreSQL on 127.0.0.1:55432. Set BIFROST_DB_PORT to change that port for a second test stack. Start one worker from the repository root.
 
 ```sh
 npm ci
@@ -179,9 +179,8 @@ BIFROST_TOKEN="$TOKEN" node scripts/demo-execution.mjs
 unset TOKEN
 ```
 
-The demo opens a session under trusted-csv version 1, submits the fixed
-calculation, prints its result and closes the session. Expect exit code 0
-and a total of 15. On a host with runsc, test failure handling by starting the worker from a fresh
+The demo uses trusted-csv version 2, uploads sample sales data, runs the fixed
+calculation and downloads a report with a total of 42 before closing the session. On a host with runsc, test failure handling by starting the worker from a fresh
 checkout before approving the fixture. A missing image ID yields runtime_error.
 Stop the worker with Ctrl+C and run `docker compose down` to stop services.
 
@@ -199,7 +198,7 @@ belong to the later lifecycle work.
 
 ## Session policies
 
-Apply migration 004 before starting the updated API and worker. Every session
+Apply all migrations through 005 before starting the updated API and worker. Every session
 keeps its original policy name and version. Publish a new version to change
 permissions. PostgreSQL rejects edits, deletions and session repinning.
 
@@ -229,3 +228,25 @@ The example truncates the captured output to ten bytes. The image, gVisor
 requirement, disabled network and read-only filesystem stay fixed.
 Publishing a stricter version does not revoke existing sessions. Close them
 when the old permission should no longer be used.
+
+## Session files
+
+Use the worker Compose override and run the fixture build first. It creates
+the private .bifrost/artifacts directory shared by the API and host worker.
+Both must have access as the same Linux UID (1000 on the Ubuntu setup).
+PostgreSQL stores metadata and checksums. The sandbox sees a read-only
+snapshot of one input at /sales.csv. The worker writes reports separately.
+
+1. Create a session with `{"policy":"trusted-csv","version":2}`. Version 1 still runs only the built-in example.
+2. POST raw UTF-8 CSV to `/v1/sessions/{id}/artifacts` with `Content-Type: text/csv`.
+   The header row must be `item,amount` and amounts must be integers.
+   Only one input of up to 64 KiB is accepted. Its name is always sales.csv.
+3. Submit the CSV job and poll its execution ID. A successful execution returns an `artifact_id`.
+4. GET `/v1/sessions/{id}/artifacts/{artifact_id}` with the same owner's token
+   to download summary.json. Up to four reports of 1 KiB each are allowed per session.
+5. Download before closing. Session closure removes the files and metadata.
+   Execution history, including bounded stdout, remains available.
+
+File bytes use generated IDs. Clients cannot choose paths or replace an input.
+The host storage directory must be trusted. Crash recovery for interrupted
+file operations and automatic expiry are outside this step.
