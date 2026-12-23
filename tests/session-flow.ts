@@ -1,3 +1,4 @@
+import { ExecutionTimeout } from '../src/runtime/docker.js';
 import { executionStore, runNext } from '../src/executions/jobs.js';
 import { once } from 'node:events';
 import { expect } from 'vitest';
@@ -71,6 +72,11 @@ export async function checkSessionFlow(config: ClientConfig) {
     const failed = await (await get(second.id)).json();
     expect(failed).toMatchObject({ state: 'failed', error_code: 'runtime_error' });
     expect(JSON.stringify(failed)).not.toContain('private runtime details');
+    const slow = await (await submit()).json();
+    await runNext(pool, async () => { throw new ExecutionTimeout(); });
+    expect(await (await get(slow.id)).json()).toMatchObject({
+      state: 'timed_out', error_code: 'execution_timeout'
+    });
     expect(await runNext(pool)).toBe(false);
     expect((await request('DELETE', path)).status).toBe(204);
     expect((await submit()).status).toBe(409);

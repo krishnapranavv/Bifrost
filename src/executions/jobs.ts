@@ -1,6 +1,6 @@
 import { parsePolicy, type Limits } from '../policy/fixture.js';
 import type { Pool } from 'pg';
-import { IsolationUnavailable, runFixture } from '../runtime/docker.js';
+import { ExecutionTimeout, IsolationUnavailable, runFixture } from '../runtime/docker.js';
 
 export function executionStore(pool: Pool) {
   async function submit(session: string, owner: string) {
@@ -67,9 +67,11 @@ export async function runNext(pool: Pool, run: Runner = limits => runFixture(und
       result = await run(policy.limits);
       if (result.exitCode !== 0) error = 'fixture_failed';
     } catch (cause) {
-      error = cause instanceof IsolationUnavailable ? 'isolation_unavailable' : 'runtime_error';
+      if (cause instanceof ExecutionTimeout) error = 'execution_timeout';
+      else error = cause instanceof IsolationUnavailable ? 'isolation_unavailable' : 'runtime_error';
     }
   }
+  const state = error === 'execution_timeout' ? 'timed_out' : error ? 'failed' : 'succeeded';
   await pool.query(`
     WITH finished AS (
       UPDATE executions SET state = $2, finished_at = now(), exit_code = $3,
@@ -78,7 +80,7 @@ export async function runNext(pool: Pool, run: Runner = limits => runFixture(und
     )
     UPDATE sessions s SET active_execution_id = NULL FROM finished f
     WHERE s.id = f.session_id AND s.active_execution_id = f.id`,
-    [job.id, error ? 'failed' : 'succeeded', result?.exitCode,
+    [job.id, state, result?.exitCode,
       result?.stdout, result?.stderr, result?.truncated ?? false, error]);
   return true;
 }

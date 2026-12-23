@@ -1,5 +1,6 @@
 """Fixed smoke test. No user code or input files."""
 import csv
+import errno
 import json
 import os
 import socket
@@ -15,6 +16,16 @@ if os.path.exists("/var/run/docker.sock") or any(
     key in os.environ for key in ("POSTGRES_PASSWORD", "BIFROST_TOKENS", "BIFROST_TEST_SECRET")
 ):
     sys.exit("Unexpected host access")
+
+# /tmp is normally writable by this UID. Require the read-only root mount.
+try:
+    with open("/tmp/bifrost-write-check", "x"):
+        pass
+except OSError as error:
+    if error.errno != errno.EROFS:
+        raise
+else:
+    sys.exit("Unexpected writable root")
 
 sales = csv.DictReader(["item,amount", "book,12", "pen,3"])
 print(json.dumps({"total": sum(int(row["amount"]) for row in sales)}))
